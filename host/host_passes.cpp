@@ -428,19 +428,30 @@ namespace host_passes {
     // Whether there is a view depth: the fill pass ran, or was skipped for want of one.
     static bool filled = false; // the last submission had the fill pass
     static bool retry = false; // the fill pass's pipeline was still compiling: nothing learnt
+    // The runtime presents on a thread of its own: these counts may be of a
+    // frame recorded before this pass list reached it, or of none at all. So
+    // one count settles nothing: the depth is there once the fill pass has
+    // run, and gone only when it has been skipped for a second running.
+    static unsigned missing = 0, reports = 0;
+    (void)retry;
     if (counted && filled) {
       const auto before = depthState;
-      retry = !stats.skippedViewDepth && stats.skippedPipeline;
       if (stats.skippedViewDepth)
+        ++missing;
+      else if (stats.passes && !stats.skippedPipeline)
+        missing = 0, depthState = kDepthAvailable;
+      if (missing > 60)
         depthState = kDepthUnknown;
-      else if (!stats.skippedPipeline)
-        depthState = kDepthAvailable;
-      if (depthState != before)
-        logLine("scene depth for the game's draws: %s", depthState == kDepthAvailable ? "available" : "none");
+      if (depthState != before || (reports < 12 && (stats.skippedViewDepth || !stats.passes) && ++reports))
+        logLine("scene depth for the game's draws: %s (the frame before ran %u passes, skipped %u: no scene depth %u,"
+                " pipeline %u, target %u)",
+                depthState == kDepthAvailable ? "available" : "none", stats.passes, stats.skipped, stats.skippedViewDepth,
+                stats.skippedPipeline, stats.skippedTarget);
     }
-    const bool anyTested = std::any_of(draws.begin(), draws.end(), [](const auto &draw) { return draw->depthTest; });
-    const bool probe = depthState == kDepthUnknown && (retry || frames % 120 == 0);
-    const bool fill = depthVertex && depthFragment && (probe || (depthState == kDepthAvailable && anyTested));
+    // The fill pass goes with every list, wanted or not: the runtime takes the
+    // scene's depth for a frame whose passes sample it, and a list that asks
+    // only now and then would find frames that had not taken it.
+    const bool fill = depthVertex && depthFragment;
     filled = fill;
 
     static const float corners[4][2] = {{-1, -1}, {1, -1}, {-1, 1}, {1, 1}};
